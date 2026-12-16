@@ -1,0 +1,10 @@
+<RevitAddIns>
+  <AddIn Type="Application">
+    <Name>Cortex Geberit inventory</Name>
+    <Assembly>GeberitAdapter.dll</Assembly>
+    <AddInId>42ec897e-caa0-43fb-bf9f-ee8386b4341e</AddInId>
+    <FullClassName>RevitCortex.GeberitAdapter.App</FullClassName>
+    <VendorId>CORT</VendorId>
+    <VendorDescription>RevitCortex adapter</VendorDescription>
+  </AddIn>
+</RevitAddIns>

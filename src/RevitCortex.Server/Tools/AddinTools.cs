@@ -9,6 +9,10 @@ namespace RevitCortex.Server.Tools;
 [McpServerToolType]
 public static class AddinTools
 {
+    [McpServerTool(Name = "addin_discover", ReadOnly = true, Destructive = false), Description("Discover local Revit 2026 manifests, declared commands, managed assembly presence, versions, paths and registered Cortex adapters in this process. Loading does not prove successful startup. Read-only.")]
+    public static async Task<string> Discover(RevitConnectionManager revit, CancellationToken ct = default) =>
+        (await revit.ExecuteAsync("addin_discover", new JObject(), ct)).ToString();
+
     [McpServerTool(Name = "addin_list"), Description("List explicitly registered add-in commands, JSON schemas, modes, actual loaded module MVID/version/generation and cached Revit identity (including documentToken). Works while Revit is busy. Does not execute a command or rebind other tools. Verify this port/project before use. No arbitrary DLL/reflection commands.")]
     public static async Task<string> List(RevitConnectionManager revit, CancellationToken ct = default) =>
         (await revit.ExecuteAsync("addin_list", new JObject(), ct)).ToString();
