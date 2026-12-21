@@ -95,6 +95,14 @@ public class AuditLogger
         }, toolName, RequestLogPath);
     }
 
+    public void LogScriptPhase(string runId, string mode, string phase) =>
+        WriteEntry(new
+        {
+            ts = DateTime.UtcNow.ToString("o"), v = 3, runId, phase, transactionMode = mode,
+            @event = "script_phase", tool = "send_code_to_revit", revitProcessId = CortexProcess.Id,
+            buildId = CortexBuild.Id, coreModuleId = CortexBuild.CoreModuleId
+        }, "send_code_to_revit", RequestLogPath);
+
     public void LogAddinOperation(Newtonsoft.Json.Linq.JObject receipt)
     {
         var entry = (Newtonsoft.Json.Linq.JObject)receipt.DeepClone();

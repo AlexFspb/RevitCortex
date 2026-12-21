@@ -201,6 +201,9 @@ public class CortexRouter
         // Cached primitives only; still honor tool registration and disabled-tool settings.
         if (toolName == "get_connection_status") return CortexResult<object>.Ok(_session.ConnectionStatus());
 
+        if (ScriptRecovery.Process.Blocked && toolName is not ("addin_get_operation" or "addin_cancel_operation"))
+            return ScriptRecovery.Failure();
+
         // Add-in operations carry explicit immutable context and enforce per-command safety.
         // Status/cancel must remain available even when the UI is busy or the document changed.
         if (AddinOperations.Handles(toolName)) return Addins?.Handle(toolName, input)
