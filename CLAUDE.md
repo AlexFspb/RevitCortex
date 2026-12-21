@@ -4,6 +4,16 @@ Revit 2026 multi-instance policy (2026-10-09): the server starts once automatica
 
 `AGENTS.md` is the canonical fork-specific development guide. This file summarizes the rules most relevant to Claude-style MCP operation and code work.
 
+## Trial edits in send_code_to_revit
+
+Use transactionMode=preview for trial changes to the active model. Omit strictWarnings.
+Do not start a Transaction, TransactionGroup or SubTransaction in auto or preview.
+Regenerate before measuring changed geometry. Return plain data. Preview verifies rollback,
+not commit-time warnings, and temporary IDs cannot be reused. Avoid files, reloads and other
+external effects. In group/none scope SubTransaction directly with using. After an unknown
+transaction outcome stop, inspect the model and restart the affected Revit instance. Never
+retry automatically.
+
 ## Target
 
 This fork supports **Autodesk Revit 2026 only** and targets **.NET 8**.

@@ -66,6 +66,10 @@ public static class RoslynExecutor
 
         if (assemblyBytes == null)
         {
+            if (compileErrors.Any(e => e.StartsWith("CORTEX_TRANSACTION:", StringComparison.Ordinal)))
+                return CortexResult<object>.Fail(CortexErrorCode.InvalidInput, string.Join("\n", compileErrors),
+                    suggestion: "Use transactionMode=preview without strictWarnings for a trial edit. No script was executed.",
+                    context: new Dictionary<string, object> { ["scriptExecuted"] = false });
             if (compileErrors.Any(e => e.StartsWith("CORTEX_HOST_ACCESS:", StringComparison.Ordinal)))
                 return CortexResult<object>.Fail(CortexErrorCode.PermissionDenied,
                     string.Join("\n", compileErrors),
@@ -104,6 +108,7 @@ public static class RoslynExecutor
         PreparedScript script, ScriptGlobals globals,
         string? scriptPath = null, string? scriptLifetime = null, bool strictWarnings = false)
     {
+        if (ScriptRecovery.Process.Blocked) return ScriptRecovery.Failure();
         var transactionMode = script.TransactionMode;
         var modeError = ScriptTransactionMode.Validate(transactionMode, strictWarnings);
         if (modeError != null) return modeError;
@@ -115,6 +120,21 @@ public static class RoslynExecutor
             var type = assembly.GetType("RevitCortex.DynamicScript.ScriptRunner")!;
             var method = type.GetMethod("Run", BindingFlags.Public | BindingFlags.Static)!;
 
+            var runId = Guid.NewGuid().ToString("N");
+            void Phase(string phase)
+            {
+                try { new RevitCortex.Core.Security.AuditLogger().LogScriptPhase(runId, transactionMode, phase); }
+                catch { /* Logging must never interrupt rollback. */ }
+            }
+            string TryRollback(Func<TransactionStatus> status, Func<TransactionStatus> rollback, bool allowCommitted = false)
+            {
+                Phase("checking_rollback");
+                var outcome = ScriptRecovery.Process.ConfirmRollback<TransactionStatus>(status, rollback,
+                    TransactionStatus.Started, TransactionStatus.RolledBack, allowCommitted ? TransactionStatus.Committed : null);
+                Phase(outcome);
+                return outcome;
+            }
+            Phase("script_execution");
             JObject prepared;
             JObject Prepare() => SafeScriptResultProjector.Project(
                 method.Invoke(null, new object[] { globals.document, globals.uiDocument, globals.app }),
@@ -129,19 +149,20 @@ public static class RoslynExecutor
             else if (transactionMode == "group")
             {
                 using var txGroup = new TransactionGroup(globals.document, "RevitCortex: Script Group");
-                txGroup.Start();
+                if (txGroup.Start() != TransactionStatus.Started)
+                    return CortexResult<object>.Fail(CortexErrorCode.TransactionFailed, "Could not start group. No script was executed.");
                 try
                 {
                     prepared = Prepare();
+                    Phase("group_assimilation");
                     var groupStatus = txGroup.GetStatus();
                     if (groupStatus == TransactionStatus.Started) groupStatus = txGroup.Assimilate();
                     if (groupStatus != TransactionStatus.Committed)
                     {
+                        if (groupStatus != TransactionStatus.RolledBack) return ScriptRecovery.Process.Block();
                         return CortexResult<object>.Fail(
                             CortexErrorCode.TransactionFailed,
-                            groupStatus == TransactionStatus.RolledBack
-                                ? "Revit rolled back the script transaction group."
-                                : "Revit did not commit the script transaction group; rollback is not confirmed.",
+                            "Revit rolled back the script transaction group.",
                             suggestion: "Inspect Revit failures and verify model state before retrying. Do not retry automatically.",
                             context: new Dictionary<string, object> { ["transactionState"] = groupStatus.ToString() });
                     }
@@ -150,23 +171,39 @@ public static class RoslynExecutor
                 {
                     return ex.ToFailure(TryRollback(txGroup.GetStatus, txGroup.RollBack));
                 }
-                catch
+                catch (Exception ex)
                 {
-                    if (txGroup.GetStatus() == TransactionStatus.Started)
-                        txGroup.RollBack();
+                    var outcome = TryRollback(txGroup.GetStatus, txGroup.RollBack, allowCommitted: true);
+                    if (outcome == "committed") return CommittedFailure(ex);
+                    if (outcome != "rolled_back") return ScriptRecovery.Failure();
                     throw;
                 }
             }
             else
             {
                 using var tx = new Transaction(globals.document, "RevitCortex: Script");
-                tx.Start();
-                var txFailures = ScriptFailureHandling.Configure(tx, rollbackOnWarnings: strictWarnings);
+                var start = tx.Start();
+                if (start != TransactionStatus.Started)
+                    return CortexResult<object>.Fail(CortexErrorCode.TransactionFailed, "Could not start transaction. No script was executed.");
                 try
                 {
+                    var txFailures = ScriptFailureHandling.Configure(tx, rollbackOnWarnings: strictWarnings);
                     prepared = Prepare();
+                    if (transactionMode == "preview")
+                    {
+                        if (TryRollback(tx.GetStatus, tx.RollBack) != "rolled_back") return ScriptRecovery.Failure();
+                        txFailures.AppendWarnings(prepared);
+                        prepared["warningCoverage"] = "observed_only";
+                        prepared["preview"] = true;
+                        prepared["transactionState"] = "rolled_back";
+                        prepared["commitValidated"] = false;
+                        return CortexResult<object>.Ok(prepared);
+                    }
+                    Phase("transaction_commit");
                     var status = tx.GetStatus();
                     if (status == TransactionStatus.Started) status = tx.Commit();
+                    if (status != TransactionStatus.Committed && status != TransactionStatus.RolledBack)
+                        return ScriptRecovery.Process.Block();
                     if (status != TransactionStatus.Committed) return txFailures.ToFailure(status);
                     txFailures.AppendWarnings(prepared);
                 }
@@ -174,10 +211,11 @@ public static class RoslynExecutor
                 {
                     return ex.ToFailure(TryRollback(tx.GetStatus, tx.RollBack));
                 }
-                catch
+                catch (Exception ex)
                 {
-                    if (tx.GetStatus() == TransactionStatus.Started)
-                        tx.RollBack();
+                    var outcome = TryRollback(tx.GetStatus, tx.RollBack, allowCommitted: true);
+                    if (outcome == "committed") return CommittedFailure(ex);
+                    if (outcome != "rolled_back") return ScriptRecovery.Failure();
                     throw;
                 }
             }
@@ -294,14 +332,10 @@ public static class RoslynExecutor
         return refs.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
 
-    private static string TryRollback(Func<TransactionStatus> status, Func<TransactionStatus> rollback)
-    {
-        try
-        {
-            var current = status();
-            if (current == TransactionStatus.Started) current = rollback();
-            return current == TransactionStatus.RolledBack ? "rolled_back" : "not_rolled_back";
-        }
-        catch { return "unknown"; }
-    }
+    private static CortexResult<object> CommittedFailure(Exception error) =>
+        CortexResult<object>.Fail(CortexErrorCode.Unknown,
+            $"Revit committed the changes but response processing failed: {error}",
+            suggestion: "Changes remain in the model. Inspect them and do not replay this request.",
+            context: new Dictionary<string, object> { ["transactionState"] = "committed", ["restartRequired"] = false });
+
 }

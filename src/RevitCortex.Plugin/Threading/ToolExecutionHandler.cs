@@ -61,7 +61,7 @@ public class ToolExecutionHandler : IExternalEventHandler
                     && (!tool.RequiresDocument || IsActiveDocument(app!, context.Document));
                 var valid = request.ContextIsValid();
                 if (valid) Notify(() => _activityStart?.Invoke(tool.Name));
-                result = valid ? tool.Execute(input, session) : CortexResult<object>.Fail(CortexErrorCode.Cancelled,
+                result = ScriptRecovery.Process.Blocked ? ScriptRecovery.Failure() : valid ? tool.Execute(input, session) : CortexResult<object>.Fail(CortexErrorCode.Cancelled,
                     "The active document was closed or changed while this command was waiting. Nothing was executed.",
                     suggestion: "Verify the active project before issuing a new request; do not retry automatically.");
             }

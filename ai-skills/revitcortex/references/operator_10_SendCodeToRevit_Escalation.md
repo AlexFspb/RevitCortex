@@ -6,6 +6,16 @@ Revit 2026 multi-instance policy (2026-10-09): the server starts once automatica
 **Target:** Autodesk Revit 2026 only.
 **Last verified for fork scope:** 2026-09-11.
 
+## Trial edits in send_code_to_revit
+
+Use transactionMode=preview for trial changes to the active model. Omit strictWarnings.
+Do not start a Transaction, TransactionGroup or SubTransaction in auto or preview.
+Regenerate before measuring changed geometry. Return plain data. Preview verifies rollback,
+not commit-time warnings, and temporary IDs cannot be reused. Avoid files, reloads and other
+external effects. In group/none scope SubTransaction directly with using. After an unknown
+transaction outcome stop, inspect the model and restart the affected Revit instance. Never
+retry automatically.
+
 ## Fundamental rule
 
 Prefer dedicated RevitCortex tools. `send_code_to_revit` is a **last-resort** path for operations not covered by a dedicated tool.

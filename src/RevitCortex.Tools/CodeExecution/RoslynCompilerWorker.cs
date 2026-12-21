@@ -60,6 +60,9 @@ public static class RoslynCompilerWorker
         var hostErrors = ScriptHostAccessGuard.Validate(compilation, syntaxTree, prefixLines);
         if (hostErrors.Length != 0) { errors = hostErrors; return null; }
 
+        errors = ScriptTransactionGuard.Validate(compilation, syntaxTree, transactionMode, prefixLines);
+        if (errors.Length != 0) return null;
+
         var guardedTree = FamilyEditCallRewriter.Rewrite(compilation, syntaxTree, transactionMode, prefixLines, out var guardErrors);
         if (guardErrors.Length == 0 && guardedTree != syntaxTree) compilation = compilation.ReplaceSyntaxTree(syntaxTree, guardedTree);
 
